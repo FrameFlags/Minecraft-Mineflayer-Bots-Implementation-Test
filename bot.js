@@ -58,10 +58,17 @@ if (staggerMs > 0 && process.env.BOT_STAGGER_DONE !== '1') {
   console.log('[stagger] joining now');
 }
 
+// Kit bots are already registered and open the shop constantly; auto-accepting
+// rules on every GUI would click emerald slots in the shop's Ores page and
+// hijack navigation. They never need rules acceptance.
+const workflowOptions = botOptions.mode === 'kit'
+  ? { ...config.workflow, autoAcceptRules: false }
+  : config.workflow;
+
 const state = workflow.start({
   ...config.server,
   ...botOptions,
-  workflow: config.workflow,
+  workflow: workflowOptions,
   accountsFile: config.accountsFile,
   registerPassword: config.registerPassword
 });
