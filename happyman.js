@@ -27,7 +27,7 @@ const state = workflow.start({
   ...config.server,
   username,
   mode: 'happyman',
-  workflow: { ...config.workflow, autoAcceptRules: true },
+  workflow: { ...config.workflow, autoAcceptRules: true, lootExact: [], lootIncludes: [] },
   accountsFile: config.accountsFile,
   registerPassword: config.registerPassword
 });
@@ -54,14 +54,35 @@ bus.on('feed', () => {
   try { fs.writeFileSync(FEED, JSON.stringify(bus.recent().slice(-300))); } catch {}
 });
 
+// The join workflow consumes the compass, so select the lifesteal server as
+// soon as its "Select a Server" GUI appears — before lootWindow closes it.
+let pickerSelected = false, hookedBot = null;
+setInterval(() => {
+  if (!state.bot || state.bot === hookedBot) return;
+  hookedBot = state.bot;
+  const bot = state.bot;
+  bot.on('windowOpen', w => {
+    let title = '';
+    try { title = JSON.stringify(w.title || ''); } catch {}
+    if (!/select a server/i.test(title) || pickerSelected) return;
+    pickerSelected = true;
+    console.log('[happyman] server picker seen — selecting lifesteal (TNT)');
+    setTimeout(async () => {
+      await bot.clickWindow(7, 0, 0).catch(err => console.log('[happyman] selector click failed:', err.message));
+      console.log('[happyman] lifesteal selector clicked');
+    }, 1500);
+  });
+}, 100);
+
 let attached = false;
 let lastStamp = 0;
 setInterval(() => {
   writeState();
   if (!attached && state.workflowDone && state.bot) {
     attached = true;
-      happyman.attach(state.bot, { owner: process.env.PAY_TO || 'Aoosh1' });
+      happyman.attach(state.bot, { owner: process.env.PAY_TO || 'Aoosh1', serverSelected: pickerSelected });
       invis.attach(state.bot, { log: (...a) => console.log('[invis]', ...a) });
+      invis.attached.pause(true); // no shop GUI until we have RTP'd into the world
     console.log('[happyman] attached after workflow completion');
   }
   try {

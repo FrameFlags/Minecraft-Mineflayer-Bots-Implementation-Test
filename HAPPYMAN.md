@@ -87,3 +87,24 @@ and renders:
 - a timeline slider and play/pause for scrubbing recorded history
 - a "dwell" panel ranking where each player spent the most samples/time
 - mouse-wheel zoom and drag-to-pan
+
+## RTP-first recording (important)
+
+Lobby/spawn coordinates are not the real map. The tracker therefore starts
+**empty** and ignores every waypoint packet until `rtp.rtp()` confirms a Warp
+RTP teleport landed (`state.worldReady = true`). Nothing is written to
+`bus/happyman-history.json` before that point — verified: a run that never
+RTP'd produced zero tracks and zero samples.
+
+Every history sample stores `{ id, name, dim, x, y, z, kind }` per player.
+Names come from tab-list `player_info` packets, so they are present even for
+players outside render distance.
+
+## Known blocker on fkas
+
+The compass "Select a Server" GUI is opened and closed by the shared join
+workflow. Clicking the TNT entry during that window does not reliably switch
+the bot to the lifesteal server (the command probe still sees `/rtp` as
+unknown in the lobby). Until that selection is reliable, happyman correctly
+refuses to record lobby coordinates. The picker hook is in `happyman.js`
+(`windowOpen` → slot 7) and can be driven manually by re-opening the compass.
