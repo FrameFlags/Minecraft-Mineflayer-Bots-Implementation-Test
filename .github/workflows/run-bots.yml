@@ -21,6 +21,10 @@ on:
         description: 'Optional override: comma-separated bot names (otherwise the MC_BOTS secret is used)'
         required: false
         default: ''
+      fast_join:
+        description: 'Set to 1 to skip the join stagger (used for reconnect tests)'
+        required: false
+        default: '0'
 
 concurrency:
   group: serverbots
@@ -38,6 +42,7 @@ jobs:
       - id: plan
         env:
           INPUT_BOTS: ${{ github.event.inputs.bots }}
+          FAST_JOIN: ${{ github.event.inputs.fast_join }}
           MC_BOTS: ${{ secrets.MC_BOTS }}
         run: |
           raw="${INPUT_BOTS:-$MC_BOTS}"
@@ -52,7 +57,11 @@ jobs:
           entries="[]"
           for idx in $order; do
             jitter=$((RANDOM % 21))
-            delay=$(( 70000 + rank * 85000 + jitter * 1000 ))
+            if [ "$FAST_JOIN" = "1" ]; then
+              delay=0
+            else
+              delay=$(( 70000 + rank * 85000 + jitter * 1000 ))
+            fi
             entries=$(jq -c --argjson s "$idx" --argjson d "$delay" '. + [{slot: $s, delay: $d}]' <<<"$entries")
             rank=$((rank + 1))
           done
