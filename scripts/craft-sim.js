@@ -105,9 +105,9 @@ test('classifier: exact delta commits, no change fails, mismatch unknown', () =>
   const good = { counts: { diamond: 0, stick: 1, diamond_sword: 1 }, stale: false };
   const none = { counts: { diamond: 2, stick: 1 }, stale: false };
   const bad = { counts: { diamond: 1, stick: 1, diamond_sword: 1 }, stale: false };
-  assert.equal(craft.classify(before, good, plan).status, 'COMMITTED');
-  assert.equal(craft.classify(before, none, plan).status, 'FAILED');
-  assert.equal(craft.classify(before, bad, plan).status, 'UNKNOWN');
+  assert.equal(craft.classify(before, good, plan, { strict: true }).status, 'COMMITTED');
+  assert.equal(craft.classify(before, none, plan, { strict: true }).status, 'FAILED');
+  assert.equal(craft.classify(before, bad, plan, { strict: true }).status, 'UNKNOWN');
 });
 
 test('craft UNKNOWN when resync never confirms — no replay', async () => {
