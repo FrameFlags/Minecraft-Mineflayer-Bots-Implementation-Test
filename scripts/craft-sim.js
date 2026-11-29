@@ -99,7 +99,41 @@ test('classifier: exact delta commits, no change fails, mismatch unknown', () =>
   assert.equal(craft.classify(before, bad, plan).status, 'UNKNOWN');
 });
 
-// later tasks add craft-executor tests here
+test('craft UNKNOWN when resync never confirms — no replay', async () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 4 };
+  b._syncWindow = () => new Promise(() => {}); // no server confirmation ever
+  craft.setBot(b, { log: () => {} });
+  const r = await craft.craft('stick', { count: 1, table: false });
+  assert.equal(r.status, craft.STATUS.UNKNOWN);
+  assert.equal(r.replayed, false);
+});
+
+test('craft COMMITS through the real click path (exact delta)', async () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 4 };
+  craft.setBot(b, { log: () => {} });
+  const r = await craft.craft('stick', { count: 1, table: false });
+  assert.equal(r.status, craft.STATUS.COMMITTED, r.reason);
+  assert.equal(r.made, 4);
+  assert.equal(r.replayed, false);
+  assert.ok(b.clicks.some(c => c.slot === 0 && c.mode === 1), 'result was shift-clicked');
+});
+
+test('craft HALT on UNKNOWN makes no further clicks in a multi-craft', async () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 8 };
+  let syncs = 0;
+  b._syncWindow = () => {
+    if (++syncs <= 4) { b.emit(`setWindowItems:${b.inventory.id}`); return Promise.resolve(); }
+    return new Promise(() => {}); // confirmation stops -> UNKNOWN -> halt
+  };
+  craft.setBot(b, { log: () => {} });
+  const r = await craft.craft('stick', { count: 3, table: false });
+  assert.equal(r.halted, true);
+  assert.equal(r.status, craft.STATUS.UNKNOWN);
+  assert.equal(r.replayed, false);
+});
 
 (async () => {
   let failed = 0;
