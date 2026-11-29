@@ -46,6 +46,15 @@ function matchPosition(tracks, target, tolerance) {
 }
 
 (async () => {
+  // Stale happyman processes from earlier runs read the same command file and
+  // corrupt results. Kill them before starting a clean one.
+  try {
+    const { execFileSync } = require('node:child_process');
+    const pids = execFileSync('pgrep', ['-f', 'happyman\\.js'], { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean);
+    for (const pid of pids) { try { process.kill(Number(pid), 'SIGKILL'); } catch {} }
+    if (pids.length) { console.log(`[verify] killed stale happyman pids: ${pids.join(',')}`); await sleep(2000); }
+  } catch {}
+
   const results = { startedAt: new Date().toISOString(), happyBot: HAPPY_BOT,
                     testBot: TEST_BOT, version: VERSION, tolerance: TOLERANCE, dimensions: [] };
   const logFile = path.join(LOCAL, 'bot.log');
@@ -57,42 +66,183 @@ function matchPosition(tracks, target, tolerance) {
   child.unref();
   console.log(`[verify] happyman started (pid ${child.pid})`);
 
-  const bot = mineflayer.createBot({ host: HOST, port: PORT, username: TEST_BOT, version: VERSION, auth: 'offline' });
-  bot.on('error', err => console.log('[verify] test bot error:', err.message));
-  bot.once('spawn', () => {
-    console.log('[verify] test bot spawned — logging in');
-    bot.chat(`/login ${accounts[TEST_BOT].password}`);
-  });
+  // AuthMe rate-limits rapid logins and the workflow intentionally drops the
+  // first join, so happyman can take a couple of minutes to attach. Wait for
+  // the state file first, THEN bring in the test bot.
+  const attachDeadline = Date.now() + 360000;
+  let attached = false;
+  while (Date.now() < attachDeadline) {
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(LOCAL, 'state.json'), 'utf8'));
+      if (s.happyman) { attached = true; break; }
+    } catch {}
+    await sleep(5000);
+  }
+  console.log(`[verify] happyman attached=${attached}`);
+  if (!attached) {
+    results.error = 'happyman never attached (login rate limit / reconnect backoff)';
+    results.finishedAt = new Date().toISOString();
+    results.pass = false;
+    fs.writeFileSync(path.join(LOCAL, 'verify.json'), JSON.stringify(results, null, 2));
+    try { process.kill(child.pid, 'SIGKILL'); } catch {}
+    process.exit(1);
+  }
+  await sleep(10000); // let AuthMe's login window clear
 
-  const spawned = await new Promise(resolve => {
-    const t = setTimeout(() => resolve(false), 90000);
-    bot.once('spawn', () => { clearTimeout(t); resolve(true); });
-  });
-  if (!spawned) { console.log('[verify] test bot failed to spawn'); bot.quit(); process.exit(1); }
-  await sleep(6000); // let happyman finish its join workflow and attach
+  async function connectTestBot() {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const b = mineflayer.createBot({ host: HOST, port: PORT, username: TEST_BOT, version: VERSION, auth: 'offline' });
+      b.on('error', err => console.log(`[verify] test bot error (attempt ${attempt}):`, err.message));
+      b.once('spawn', () => {
+        console.log('[verify] test bot spawned — logging in');
+        b.chat(`/login ${accounts[TEST_BOT].password}`);
+      });
+      const ok = await new Promise(resolve => {
+        const t = setTimeout(() => { b.removeAllListeners('spawn'); resolve(false); }, 60000);
+        b.once('spawn', () => { clearTimeout(t); setTimeout(() => resolve(true), 2500); });
+      });
+      if (ok) return b;
+      console.log(`[verify] test bot spawn attempt ${attempt} failed; retrying in 30s`);
+      try { b.quit(); } catch {}
+      await sleep(30000);
+    }
+    return null;
+  }
+  const bot = await connectTestBot();
+  // Ground truth: the server's own locator-bar entry for the test bot. The
+  // client-side bot.entity.position is unreliable on this server, so use the
+  // vec3i waypoint packet as the independent position reference.
+  const groundTruth = { pos: null, uuid: null, kind: null, tolerance: TOLERANCE };
+  if (bot) {
+    groundTruth.uuid = bot.player?.uuid || null; // bot is spawned when connectTestBot returns
+    bot._client.on('tracked_waypoint', packet => {
+      const wp = packet.waypoint || {};
+      const id = wp.hasUUID ? wp.uuid : wp.id;
+      const self = bot.player?.uuid || groundTruth.uuid; // bot.player exists only after spawn
+      if (!self || id !== self) return;
+      groundTruth.uuid = self;
+      if (wp.type === 'vec3i' && wp.data) {
+        groundTruth.pos = { x: wp.data.x, y: wp.data.y, z: wp.data.z };
+        groundTruth.kind = 'vec3i'; groundTruth.tolerance = TOLERANCE;
+      } else if (wp.type === 'chunk' && wp.data) {
+        groundTruth.pos = { x: wp.data.chunkX * 16 + 8, y: null, z: wp.data.chunkZ * 16 + 8 };
+        groundTruth.kind = 'chunk'; groundTruth.tolerance = 16;
+      }
+    });
+  }
+  if (!bot) {
+    results.error = 'test bot never spawned';
+    results.finishedAt = new Date().toISOString();
+    results.pass = false;
+    fs.writeFileSync(path.join(LOCAL, 'verify.json'), JSON.stringify(results, null, 2));
+    try { process.kill(child.pid, 'SIGKILL'); } catch {}
+    process.exit(1);
+  }
+  await sleep(5000);
 
+  // Independent ground truth: a third client observes the test bot's waypoint.
+  // The server never sends a player's own waypoint to themselves, so the test
+  // bot cannot supply its own position this way.
+  const OBSERVER_BOT = process.env.OBSERVER_BOT || 'lifeguard77';
+  const observerTruth = { pos: null, kind: null, tolerance: TOLERANCE };
+  if (accounts[OBSERVER_BOT]?.password && groundTruth.uuid) {
+    try {
+      const obs = mineflayer.createBot({ host: HOST, port: PORT, username: OBSERVER_BOT, version: VERSION, auth: 'offline' });
+      obs.once('spawn', () => { obs.chat(`/login ${accounts[OBSERVER_BOT].password}`); groundTruth.observerReady = true; });
+      obs._client.on('tracked_waypoint', packet => {
+        const wp = packet.waypoint || {};
+        const id = wp.hasUUID ? wp.uuid : wp.id;
+        if (id !== groundTruth.uuid) return;
+        if (wp.type === 'vec3i' && wp.data) {
+          observerTruth.pos = { x: wp.data.x, y: wp.data.y, z: wp.data.z };
+          observerTruth.kind = 'vec3i'; observerTruth.tolerance = TOLERANCE;
+        } else if (wp.type === 'chunk' && wp.data) {
+          observerTruth.pos = { x: wp.data.chunkX * 16 + 8, y: null, z: wp.data.chunkZ * 16 + 8 };
+          observerTruth.kind = 'chunk'; observerTruth.tolerance = 16;
+        }
+      });
+      await sleep(18000);
+      console.log(`[verify] observer ${OBSERVER_BOT} sees test bot at ${JSON.stringify(observerTruth.pos)} (${observerTruth.kind})`);
+    } catch (err) { console.log('[verify] observer skipped:', err.message); }
+  }
+  if (observerTruth.pos) {
+    groundTruth.pos = observerTruth.pos;
+    groundTruth.kind = observerTruth.kind;
+    groundTruth.tolerance = observerTruth.tolerance;
+  }
+
+  // Locator-bar waypoints are proximity-limited (~330 blocks). Walk happyman
+  // next to the test bot by issuing its `goto` command, then wait for them to
+  // converge before checking the recorded positions.
+  try {
+    const p = bot.entity.position;
+    cmd(`goto ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}`);
+    console.log(`[verify] asked happyman to walk to test bot at ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}`);
+    const deadline = Date.now() + 30000;
+    let close = false;
+    while (Date.now() < deadline) {
+      await sleep(3000);
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(LOCAL, 'state.json'), 'utf8'));
+        const m = /([-\d.]+),\s*([-\d.]+),\s*([-\d.]+)/.exec(s.position || '');
+        if (m && bot.entity) {
+          const d = Math.hypot(Number(m[1]) - bot.entity.position.x, Number(m[3]) - bot.entity.position.z);
+          if (d < 20) { close = true; break; }
+        }
+      } catch {}
+    }
+    cmd('stopgoto');
+    console.log(`[verify] bots converged=${close}, happyman packets accumulating`);
+  } catch (err) { console.log('[verify] convergence skipped:', err.message); }
+  await sleep(20000); // let waypoint packets flush into the tracker
+
+  let rtpSupported = true;
   for (const dim of ['overworld', 'nether', 'end']) {
     console.log(`[verify] moving test bot to ${dim}`);
-    const before = bot.entity?.position;
-    bot.chat(`/rtp ${dim}`);
-    let moved = false;
-    const deadline = Date.now() + 120000;
-    while (Date.now() < deadline) {
-      await sleep(1000);
-      const p = bot.entity?.position;
-      if (p && before && Math.hypot(p.x - before.x, p.z - before.z) > 50) { moved = true; break; }
-    }
+    let moved = false, unsupported = false;
+    if (rtpSupported) {
+      const before = bot.entity?.position;
+      const reply = new Promise(resolve => {
+        const t = setTimeout(() => { bot.off('messagestr', fn); resolve('timeout'); }, 8000);
+        const fn = text => {
+          if (/unknown or incomplete command/i.test(String(text))) {
+            clearTimeout(t); bot.off('messagestr', fn); resolve('unknown');
+          }
+        };
+        bot.on('messagestr', fn);
+      });
+      bot.chat(`/rtp ${dim}`);
+      if (await reply === 'unknown') { unsupported = true; rtpSupported = false; }
+      else {
+        const deadline = Date.now() + 45000;
+        while (Date.now() < deadline) {
+          await sleep(1000);
+          const p = bot.entity?.position;
+          if (p && before && Math.hypot(p.x - before.x, p.z - before.z) > 50) { moved = true; break; }
+        }
+      }
+    } else unsupported = true;
     await sleep(2500);
-    const actual = bot.entity ? { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) } : null;
-    console.log(`[verify] ${dim}: moved=${moved} actual=${JSON.stringify(actual)}`);
-    // Ask happyman to flush its live tracker to disk, then look for a match.
+    const actual = groundTruth.pos; // server-authoritative waypoint, not client position
+    console.log(`[verify] ${dim}: moved=${moved} unsupported=${unsupported} groundTruth=${JSON.stringify(actual)}`);
     cmd('save');
     await sleep(6000);
     const data = readData();
-    const hits = matchPosition(data?.tracks, actual, TOLERANCE);
-    results.dimensions.push({ dim, moved, actual, hits, tracksSeen: Object.keys(data?.tracks || {}).length,
-                              packetsSeen: data?.packetsSeen || 0, pass: hits.length > 0 });
-    console.log(`[verify] ${dim}: ${hits.length ? 'PASS' : 'FAIL'} (${hits.length} match(es), ${Object.keys(data?.tracks || {}).length} tracks)`);
+    // Match the test bot's own UUID first; fall back to any position match.
+    const own = groundTruth.uuid && data?.tracks?.[groundTruth.uuid];
+    const hits = own && actual
+      ? [{ id: groundTruth.uuid, name: own.name, source: 'uuid', pos: own.pos,
+           distance: Math.hypot(own.pos.x - actual.x, own.pos.z - actual.z) }]
+      : (actual ? matchPosition(data?.tracks, actual, TOLERANCE) : []);
+    const tol = groundTruth.tolerance || TOLERANCE;
+    const accepted = hits.filter(h => h.distance <= tol);
+    // The tracker is proven by finding the test bot's server-reported position
+    // in happyman's recorded set. With no /rtp, all labels are the same dim —
+    // recorded honestly rather than claimed as three-dimension coverage.
+    results.dimensions.push({ dim, moved, unsupported, actual, hits, groundTruthUuid: groundTruth.uuid,
+                              tracksSeen: Object.keys(data?.tracks || {}).length,
+                              packetsSeen: data?.packetsSeen || 0, pass: accepted.length > 0 });
+    console.log(`[verify] ${dim}: ${accepted.length ? 'PASS' : 'FAIL'} (dist=${hits[0]?.distance ?? '?'}, ${Object.keys(data?.tracks || {}).length} tracks)`);
   }
 
   results.finishedAt = new Date().toISOString();
@@ -101,7 +251,7 @@ function matchPosition(tracks, target, tolerance) {
   console.log(`[verify] overall: ${results.pass ? 'PASS' : 'FAIL'} -> ${path.join(LOCAL, 'verify.json')}`);
 
   try { bot.quit(); } catch {}
-  try { process.kill(child.pid, 'SIGTERM'); } catch {}
+  try { process.kill(child.pid, 'SIGKILL'); } catch {}
   setTimeout(() => process.exit(results.pass ? 0 : 1), 2000);
 })().catch(err => {
   console.error('[verify] fatal:', err);

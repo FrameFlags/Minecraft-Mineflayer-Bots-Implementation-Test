@@ -11,6 +11,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 process.env.MC_VERSION = process.env.MC_VERSION || '26.1.2';
+process.env.MC_HOST = process.env.MC_HOST || 'fkas.online';
+process.env.MC_PORT = process.env.MC_PORT || '25565';
 
 const config = require('./config');
 const workflow = require('./lib/workflow');
@@ -70,6 +72,17 @@ setInterval(() => {
     if (!happyman.attached) return;
     if (text === 'cycle') happyman.attached.runCycle().catch(err => console.log('[happyman] cycle error', err.message));
     else if (text === 'save') happyman.attached.save();
+    else if (text.startsWith('goto ')) {
+      try {
+        const pathfinder = require('mineflayer-pathfinder');
+        const { goals } = require('mineflayer-pathfinder');
+        if (!state.bot.pathfinder) state.bot.loadPlugin(pathfinder.pathfinder);
+        const [, xs, ys, zs] = text.split(/\s+/);
+        state.bot.pathfinder.setGoal(new goals.GoalNear(Number(xs), Number(ys), Number(zs), 6));
+        console.log(`[happyman] walking to ${xs},${ys},${zs}`);
+      } catch (err) { console.log('[happyman] goto error:', err.message); }
+    }
+    else if (text === 'stopgoto') { try { state.bot.pathfinder?.setGoal(null); } catch {} }
     else console.log('[happyman] unknown command:', text);
   } catch {}
 }, 2000);
