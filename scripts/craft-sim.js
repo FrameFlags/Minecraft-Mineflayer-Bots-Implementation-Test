@@ -7,26 +7,99 @@
 const assert = require('node:assert');
 const craft = require('../lib/craft');
 
+/** Fake minecraft window with real left/right/shift click semantics. */
 function makeBot(overrides = {}) {
   const { EventEmitter } = require('node:events');
   const bot = new EventEmitter();
   bot._client = new EventEmitter();
   bot.version = '1.20.1';
-  bot.inventory = { id: -1, type: 'minecraft:inventory', slots: new Array(46).fill(null),
-                    inventoryStart: 9, inventoryEnd: 45, hotbarStart: 36, craftingResultSlot: 0,
-                    selectedItem: null };
+  bot.inventory = {
+    id: -1, type: 'minecraft:inventory', slots: new Array(46).fill(null),
+    inventoryStart: 9, inventoryEnd: 45, hotbarStart: 36, craftingResultSlot: 0,
+    selectedItem: null
+  };
   bot.currentWindow = bot.inventory;
   bot.registry = { items: {} };
-  bot.clickWindow = async (slot, button = 0, mode = 0) => { bot.clicks.push({ slot, button, mode }); };
-  bot._syncWindow = async () => {};
   bot.clicks = [];
+  bot.recipes = [
+    { in: { bamboo_planks: 2 }, out: { name: 'stick', count: 4 } },
+    { in: { diamond: 2, stick: 1 }, out: { name: 'diamond_sword', count: 1 } }
+  ];
+  let syncCount = 0;
+  bot.syncCount = () => syncCount;
+  bot._syncWindow = async () => { syncCount++; bot.emit(`setWindowItems:${bot.inventory.id}`); };
+
+  function matches(grid) {
+    const counts = {};
+    for (const it of grid) if (it) counts[it.name] = (counts[it.name] || 0) + it.count;
+    return bot.recipes.find(r => Object.entries(r.in).every(([n, c]) => counts[n] === c) &&
+      Object.keys(counts).length === Object.keys(r.in).length);
+  }
+  bot.clickWindow = async (slot, button = 0, mode = 0) => {
+    bot.clicks.push({ slot, button, mode });
+    const w = bot.inventory, slots = w.slots;
+    if (mode === 1 && slot === 0) { // shift-click result
+      const recipe = matches(slots.slice(1, 5));
+      if (!recipe) return;
+      for (let i = 1; i <= 4; i++) slots[i] = null;
+      const free = slots.findIndex((x, i) => i >= 9 && !x);
+      if (free >= 0) slots[free] = { name: recipe.out.name, count: recipe.out.count };
+      return;
+    }
+    if (button === 1 && slot >= 1 && slot <= 4 && w.selectedItem) { // right-click: one
+      const cur = w.selectedItem, dest = slots[slot];
+      if (!dest) slots[slot] = { name: cur.name, count: 1 };
+      else dest.count++;
+      cur.count--;
+      if (cur.count <= 0) w.selectedItem = null;
+      return;
+    }
+    if (button === 0) { // left-click: whole stack
+      const cur = w.selectedItem;
+      w.selectedItem = slots[slot] || null;
+      slots[slot] = cur;
+    }
+  };
   return Object.assign(bot, overrides);
 }
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-// filled in by later tasks
+test('resolver: diamond sword shape and yield', () => {
+  const b = makeBot(); craft.setBot(b);
+  const p = craft.resolveRecipe('diamond_sword', { table: true });
+  assert.equal(p.resultName, 'diamond_sword');
+  assert.equal(p.yield, 1);
+  assert.equal(p.placements.length, 3);
+  assert.equal(p.inputs.diamond, 2);
+  assert.equal(p.inputs.stick, 1);
+  assert.equal(p.outputs.diamond_sword, 1);
+  assert.deepEqual(p.remainders, {});
+});
+
+test('resolver: stick yields 4 from 2 planks', () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 4 };
+  craft.setBot(b);
+  const p = craft.resolveRecipe('stick', { table: false });
+  assert.equal(p.yield, 4);
+  assert.equal(p.inputs.bamboo_planks, 2);
+  assert.equal(p.outputs.stick, 4);
+});
+
+test('classifier: exact delta commits, no change fails, mismatch unknown', () => {
+  const plan = { inputs: { diamond: 2 }, outputs: { diamond_sword: 1 }, remainders: {}, crafts: 1, resultName: 'diamond_sword' };
+  const before = { counts: { diamond: 2, stick: 1 }, stale: false };
+  const good = { counts: { diamond: 0, stick: 1, diamond_sword: 1 }, stale: false };
+  const none = { counts: { diamond: 2, stick: 1 }, stale: false };
+  const bad = { counts: { diamond: 1, stick: 1, diamond_sword: 1 }, stale: false };
+  assert.equal(craft.classify(before, good, plan).status, 'COMMITTED');
+  assert.equal(craft.classify(before, none, plan).status, 'FAILED');
+  assert.equal(craft.classify(before, bad, plan).status, 'UNKNOWN');
+});
+
+// later tasks add craft-executor tests here
 
 (async () => {
   let failed = 0;
