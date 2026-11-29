@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const LOCAL = path.join(ROOT, 'bus', 'local');
+const LOCAL = path.join(ROOT, 'bus', process.env.LOCAL_DIR || 'local');
 const CMD = path.join(LOCAL, 'cmd.json');
 const STATE = path.join(LOCAL, 'state.json');
 const FEED = path.join(LOCAL, 'feed.json');
@@ -31,8 +31,11 @@ function setupEnv() {
   process.env.MC_HOST = process.env.MC_HOST || 'fkas.online';
   process.env.MC_PORT = process.env.MC_PORT || '25565';
   process.env.MC_VERSION = process.env.MC_VERSION || '1.20.1';
-  process.env.MC_BOTS = 'craftymasterhah';
-  process.env.MC_KIT_BOTS = 'craftymasterhah';
+  // LOCAL_BOT lets the harness drive a different account (e.g. a money bot
+  // funding the kit bot) without changing the production bot list.
+  process.env.MC_BOTS = process.env.LOCAL_BOT || 'craftymasterhah';
+  process.env.MC_KIT_BOTS = process.env.LOCAL_KIT === '1' ? process.env.MC_BOTS
+    : (process.env.LOCAL_BOT ? '' : 'craftymasterhah');
   process.env.PAY_TO = process.env.PAY_TO || 'Aoosh1';
   process.env.NO_WEBUI = '1';
   process.env.MC_LOCAL_TEST = '1'; // stable session: no 2s join drop, no restart watcher
@@ -49,7 +52,8 @@ async function runBot() {
   const bus = require(path.join(ROOT, 'lib', 'bus'));
   const money = require(path.join(ROOT, 'lib', 'money'));
 
-  const botOptions = config.bots['craftymasterhah'] || { username: 'craftymasterhah', mode: 'kit' };
+  const botName = process.env.MC_BOTS.split(',')[0];
+  const botOptions = config.bots[botName] || { username: botName, mode: process.env.MC_KIT_BOTS ? 'kit' : 'money' };
   const wf = { ...config.workflow };
 
   const state = workflow.start({
