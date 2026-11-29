@@ -182,6 +182,124 @@ test('resolver always returns an explicit remainders map', () => {
   }
 });
 
+/* ------------------------------------------------------------------------- *
+ * End-to-end KIT simulation: a real 3x3 crafting-table window driven only by
+ * clicks, every recipe in the kit. This is the local acceptance test — if all
+ * of these COMMIT, the crafting engine can make the kit without a live server.
+ * ------------------------------------------------------------------------- */
+const md = require('minecraft-data')('1.20.1');
+const itemName = id => md.items[id]?.name || null;
+
+const RECIPE_INDEX = new Map();
+for (const [outId, recipes] of Object.entries(md.recipes)) {
+  for (const r of recipes) {
+    if (!r.result) continue;
+    const rows = r.inShape || (r.ingredients ? [r.ingredients] : []);
+    const cells = [];
+    for (let y = 0; y < rows.length; y++) for (let x = 0; x < rows[y].length; x++) {
+      const v = rows[y][x];
+      const rid = typeof v === 'number' ? v : Array.isArray(v) ? v[0] : v?.id;
+      if (rid != null) cells.push(`${1 + x + 3 * y}:${itemName(rid)}`);
+    }
+    const key = cells.sort().join(',');
+    if (!RECIPE_INDEX.has(key)) RECIPE_INDEX.set(key, { name: itemName(r.result.id), count: r.result.count || 1 });
+  }
+}
+
+function makeTableBot(materials = {}) {
+  const { EventEmitter } = require('node:events');
+  const bot = new EventEmitter();
+  bot._client = new EventEmitter();
+  bot.version = '1.20.1';
+  const w = {
+    id: 1, type: 'minecraft:crafting', slots: new Array(46).fill(null),
+    inventoryStart: 10, inventoryEnd: 46, hotbarStart: 37, craftingResultSlot: 0,
+    selectedItem: null
+  };
+  bot.inventory = w;
+  bot.currentWindow = w;
+  bot.registry = { items: {} };
+  bot.clicks = [];
+  bot.entity = { position: { distanceTo: () => 0, toString: () => '(0,0,0)' } };
+  bot.syncCount = () => syncCount;
+  let syncCount = 0;
+  bot._syncWindow = async () => { syncCount++; bot.emit(`setWindowItems:${w.id}`); };
+  bot.openBlock = async () => w;
+
+  let slot = w.inventoryStart;
+  for (const [name, count] of Object.entries(materials)) w.slots[slot++] = { name, count, stackSize: 64 };
+
+  const gridKey = () => w.slots.slice(1, 10)
+    .map((it, i) => it ? `${i + 1}:${it.name}` : null).filter(Boolean).sort().join(',');
+  const refreshResult = () => {
+    // Vanilla recomputes the output on every grid change (a 1-plank button
+    // result becomes a stick result once the second plank lands).
+    const recipe = RECIPE_INDEX.get(gridKey());
+    w.slots[0] = recipe ? { name: recipe.name, count: recipe.count, stackSize: 64 } : null;
+  };
+
+  bot.clickWindow = async (s, button = 0, mode = 0) => {
+    bot.clicks.push({ s, button, mode });
+    if (s === 0 && button === 0 && w.slots[0]) {
+      const recipe = w.slots[0];
+      w.selectedItem = { name: recipe.name, count: recipe.count, stackSize: 64 };
+      w.slots[0] = null;
+      for (let i = 1; i <= 9; i++) w.slots[i] = null;
+      return;
+    }
+    if (button === 1 && s >= 1 && s <= 9 && w.selectedItem) {
+      const cur = w.selectedItem, dest = w.slots[s];
+      if (!dest) w.slots[s] = { name: cur.name, count: 1, stackSize: 64 };
+      else dest.count++;
+      cur.count--;
+      if (cur.count <= 0) w.selectedItem = null;
+      refreshResult();
+      return;
+    }
+    if (button === 0) {
+      const cur = w.selectedItem;
+      w.selectedItem = w.slots[s] || null;
+      w.slots[s] = cur;
+      refreshResult();
+    }
+  };
+  return bot;
+}
+
+test('KIT: every recipe crafts COMMITTED on a 3x3 table window', async () => {
+  const kit = [
+    ['stick', { bamboo_planks: 8 }],
+    ['diamond_helmet', { diamond: 5 }],
+    ['diamond_chestplate', { diamond: 8 }],
+    ['diamond_leggings', { diamond: 7 }],
+    ['diamond_boots', { diamond: 4 }],
+    ['diamond_pickaxe', { diamond: 3, stick: 2 }],
+    ['diamond_axe', { diamond: 3, stick: 2 }],
+    ['diamond_shovel', { diamond: 1, stick: 2 }],
+    ['diamond_sword', { diamond: 2, stick: 1 }],
+    ['golden_apple', { gold_ingot: 8, apple: 1 }]
+  ];
+  for (const [name, mats] of kit) {
+    const b = makeTableBot(mats);
+    craft.setBot(b, { log: () => {} });
+    const r = await craft.craft(name, { count: 1, table: true, tableBlock: { position: { toString: () => '(0,0,0)' } } });
+    assert.equal(r.status, craft.STATUS.COMMITTED, `${name}: ${r.reason}`);
+    assert.ok(r.made > 0, `${name}: made=${r.made}`);
+    assert.ok(b.clicks.some(c => c.s === 0), `${name}: result was never clicked`);
+  }
+});
+
+test('KIT: sequential batches in one session all commit', async () => {
+  const b = makeTableBot({ bamboo_planks: 64, diamond: 64, gold_ingot: 8, apple: 1 });
+  craft.setBot(b, { log: () => {} });
+  const tbl = { position: { toString: () => '(0,0,0)' } };
+  for (const [name, qty] of [['stick', 3], ['diamond_helmet', 2], ['golden_apple', 1]]) {
+    const r = await craft.craft(name, { count: qty, table: true, tableBlock: tbl });
+    assert.equal(r.status, craft.STATUS.COMMITTED, `${name}: ${r.reason}`);
+    assert.equal(r.made, qty * (name === 'stick' ? 4 : 1), name);
+  }
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

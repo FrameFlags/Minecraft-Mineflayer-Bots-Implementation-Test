@@ -35,6 +35,7 @@ function setupEnv() {
   process.env.MC_KIT_BOTS = 'craftymasterhah';
   process.env.PAY_TO = process.env.PAY_TO || 'Aoosh1';
   process.env.NO_WEBUI = '1';
+  process.env.MC_LOCAL_TEST = '1'; // stable session: no 2s join drop, no restart watcher
   process.env.NO_OPEN = '1';
   process.env.MC_SLOT = process.env.MC_SLOT || '6';
   // Local runs mirror production exactly (including the 2s first-join drop).
