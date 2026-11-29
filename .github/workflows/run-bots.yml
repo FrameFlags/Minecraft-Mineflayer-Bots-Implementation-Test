@@ -96,9 +96,10 @@ jobs:
           BUS_INTERVAL_MS: '5000'
           BOT_STAGGER_MS: ${{ matrix.delay }}
           MC_SLOT: ${{ matrix.slot }}
-          MC_BOTS: ${{ secrets.MC_BOTS }}
-          MC_AFK_BOTS: ${{ secrets.MC_AFK_BOTS }}
-          MC_KIT_BOTS: ${{ secrets.MC_KIT_BOTS }}
+          MC_BOTS: ${{ github.event.inputs.bots || secrets.MC_BOTS }}
+          MC_AFK_BOTS: ${{ github.event.inputs.bots && '' || secrets.MC_AFK_BOTS }}
+          MC_KIT_BOTS: ${{ github.event.inputs.bots || secrets.MC_KIT_BOTS }}
+          KIT_AUTORUN: ${{ github.event.inputs.bots && '1' || '0' }}
           MC_HOST: ${{ secrets.MC_HOST }}
           MC_PORT: ${{ secrets.MC_PORT }}
           MC_VERSION: ${{ secrets.MC_VERSION }}
