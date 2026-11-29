@@ -1,0 +1,18 @@
+[happyman] entry up for bubblez99 (protocol 26.1.2)
+[bubblez99] [STEP 1/6] joining 127.0.0.1:25565 (v26.1.2)...
+Error: This server is version 1.21.11, you are using version 26.1, please specify the correct version in the options.
+    at Client.<anonymous> (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/minecraft-protocol/src/client/versionChecking.js:27:26)
+    at Client.emit (node:events:521:24)
+    at emitPacket (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/minecraft-protocol/src/client.js:85:12)
+    at FullPacketParser.<anonymous> (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/minecraft-protocol/src/client.js:114:9)
+    at FullPacketParser.emit (node:events:509:20)
+    at addChunk (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/readable-stream/lib/internal/streams/readable.js:323:12)
+    at readableAddChunk (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/readable-stream/lib/internal/streams/readable.js:300:9)
+    at Readable.push (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/readable-stream/lib/internal/streams/readable.js:246:10)
+    at FullPacketParser._transform (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/protodef/src/serializer.js:89:10)
+    at Transform._write (/Users/stevennovak/Desktop/Code Projects/GithubBasedEngineering/ServerBots/node_modules/readable-stream/lib/internal/streams/transform.js:153:8)
+[bubblez99] error: This server is version 1.21.11, you are using version 26.1, please specify the correct version in the options.
+[bubblez99] [diag] kicked {"class":"other","reason":"{\"translate\":\"multiplayer.disconnect.incompatible\",\"with\":[\"1.21.11\"]}","phase":"initial"}
+[bubblez99] kicked (other): {"translate":"multiplayer.disconnect.incompatible","with":["1.21.11"]}
+[bubblez99] [diag] disconnect {"phase":"initial","kickedClass":"other","delay":65092,"attemptNo":1}
+[bubblez99] disconnected — rejoining in 65092ms (attempt 1)
