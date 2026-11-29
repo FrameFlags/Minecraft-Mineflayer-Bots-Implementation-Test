@@ -35,15 +35,24 @@ function makeBot(overrides = {}) {
     return bot.recipes.find(r => Object.entries(r.in).every(([n, c]) => counts[n] === c) &&
       Object.keys(counts).length === Object.keys(r.in).length);
   }
+  const refreshResult = () => {
+    if (bot.inventory.slots[0]) return;
+    const r = matches(bot.inventory.slots.slice(1, 5));
+    if (r) bot.inventory.slots[0] = { name: r.out.name, count: r.out.count };
+  };
   bot.clickWindow = async (slot, button = 0, mode = 0) => {
     bot.clicks.push({ slot, button, mode });
     const w = bot.inventory, slots = w.slots;
-    if (mode === 1 && slot === 0) { // shift-click result
+    if (slot === 0 && (mode === 1 || button === 0)) { // take result (shift or left)
       const recipe = matches(slots.slice(1, 5));
       if (!recipe) return;
       for (let i = 1; i <= 4; i++) slots[i] = null;
-      const free = slots.findIndex((x, i) => i >= 9 && !x);
-      if (free >= 0) slots[free] = { name: recipe.out.name, count: recipe.out.count };
+      slots[0] = null; // taking the result empties the output slot
+      w.selectedItem = { name: recipe.out.name, count: recipe.out.count };
+      if (mode === 1) { // shift-click: land directly in inventory
+        const free = slots.findIndex((x, i) => i >= 9 && !x);
+        if (free >= 0) { slots[free] = w.selectedItem; w.selectedItem = null; }
+      }
       return;
     }
     if (button === 1 && slot >= 1 && slot <= 4 && w.selectedItem) { // right-click: one
@@ -52,12 +61,14 @@ function makeBot(overrides = {}) {
       else dest.count++;
       cur.count--;
       if (cur.count <= 0) w.selectedItem = null;
+      refreshResult();
       return;
     }
     if (button === 0) { // left-click: whole stack
       const cur = w.selectedItem;
       w.selectedItem = slots[slot] || null;
       slots[slot] = cur;
+      refreshResult();
     }
   };
   return Object.assign(bot, overrides);
@@ -117,7 +128,7 @@ test('craft COMMITS through the real click path (exact delta)', async () => {
   assert.equal(r.status, craft.STATUS.COMMITTED, r.reason);
   assert.equal(r.made, 4);
   assert.equal(r.replayed, false);
-  assert.ok(b.clicks.some(c => c.slot === 0 && c.mode === 1), 'result was shift-clicked');
+  assert.ok(b.clicks.some(c => c.slot === 0 && c.button === 0), 'result slot was taken after appearing');
 });
 
 test('craft HALT on UNKNOWN makes no further clicks in a multi-craft', async () => {
@@ -133,6 +144,42 @@ test('craft HALT on UNKNOWN makes no further clicks in a multi-craft', async () 
   assert.equal(r.halted, true);
   assert.equal(r.status, craft.STATUS.UNKNOWN);
   assert.equal(r.replayed, false);
+});
+
+test('busy guard rejects overlapping crafts', async () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 4 };
+  let release;
+  b._syncWindow = () => new Promise(r => { release = r; });
+  craft.setBot(b, { log: () => {} });
+  const first = craft.craft('stick', { count: 1, table: false });
+  const second = await craft.craft('stick', { count: 1, table: false });
+  assert.equal(second.status, craft.STATUS.UNKNOWN);
+  assert.match(second.reason, /BUSY/);
+  release();
+  await first;
+});
+
+test('late packet still COMMITS after two settled snapshots', async () => {
+  const b = makeBot();
+  b.inventory.slots[9] = { name: 'bamboo_planks', count: 4 };
+  const real = b._syncWindow;
+  let late = false;
+  b._syncWindow = async () => {
+    await real();
+    if (!late) { late = true; setTimeout(() => b.emit(`setWindowItems:${b.inventory.id}`), 60); }
+  };
+  craft.setBot(b, { log: () => {} });
+  const r = await craft.craft('stick', { count: 1, table: false });
+  assert.equal(r.status, craft.STATUS.COMMITTED, r.reason);
+});
+
+test('resolver always returns an explicit remainders map', () => {
+  const b = makeBot(); craft.setBot(b);
+  for (const [name, table] of [['diamond_sword', true], ['diamond_helmet', true], ['golden_apple', true], ['stick', false]]) {
+    const p = craft.resolveRecipe(name, { table });
+    assert.ok(p && p.remainders && typeof p.remainders === 'object', name);
+  }
 });
 
 (async () => {
