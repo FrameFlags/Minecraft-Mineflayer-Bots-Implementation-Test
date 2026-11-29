@@ -121,3 +121,25 @@ refuses to record lobby coordinates. The picker hook is in `happyman.js`
   drinks it and checks the live effect, but splash potions do not reliably
   self-apply from `bot.activateItem()`, so the probe cannot finish unaided.
 - Set `HAPPYMAN_INVIS_SLOT=<n>` once the invisibility slot is known.
+
+## Map interactions
+
+- **Hover** a current-position dot: tooltip with the player's name, full
+  `x, y, z`, dimension and short UUID.
+- **Click** a dot (or a player row): pins that player in the "Pinned player"
+  panel with full UUID, current coordinates, dimension, last-seen time,
+  sample count and their favourite 16×16 cell. Click the same dot again (or
+  the × in the panel) to unpin.
+- **Filter** with the search box: matches names or UUIDs; switch between
+  "only matching" and "hide matching". The × on each player row hides that
+  player from the map and lists (saved in `localStorage`); clear it by
+  toggling × again.
+- Colours are a stable hash of the UUID; dimension tabs, heatmap, history
+  dots, timeline and zoom/pan work as before.
+
+## Home-based travel
+
+Once a home exists for a dimension (`bus/happyman.json`), `rtpHome()` uses
+`/home <name>` to return to that fixed observation point instead of a random
+RTP. If the home command does not move the bot, it falls back to the Warp RTP
+GUI. Position recording still starts only after a confirmed teleport.

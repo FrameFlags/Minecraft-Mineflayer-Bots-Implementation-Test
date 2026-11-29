@@ -9,12 +9,27 @@
     dims: document.getElementById('dims'), heat: document.getElementById('heat'),
     trails: document.getElementById('trails'), names: document.getElementById('names'),
     fit: document.getElementById('fit'), play: document.getElementById('play'),
-    time: document.getElementById('time'), timeLabel: document.getElementById('timeLabel')
+    time: document.getElementById('time'), timeLabel: document.getElementById('timeLabel'),
+    search: document.getElementById('search'), filterMode: document.getElementById('filterMode'),
+    tooltip: document.getElementById('tooltip'), selected: document.getElementById('selected')
   };
 
   let data = { tracks: {}, history: [], homes: {} };
   let dim = 'all', playing = true, redrawQueued = false;
-  let manualBounds = null;
+  let manualBounds = null, screenDots = [], selectedId = null, hoveredId = null;
+  let excluded = new Set();
+  try { excluded = new Set(JSON.parse(localStorage.getItem('happyman.hidden') || '[]')); } catch {}
+
+  function persistHidden() {
+    try { localStorage.setItem('happyman.hidden', JSON.stringify([...excluded])); } catch {}
+  }
+  function playerVisible(p) {
+    if (!p || excluded.has(p.id)) return false;
+    const q = (els.search.value || '').trim().toLowerCase();
+    if (!q) return true;
+    const hit = `${p.name || ''} ${p.id || ''}`.toLowerCase().includes(q);
+    return els.filterMode.value === 'hide' ? !hit : hit;
+  }
 
   function colorOf(id) {
     let h = 2166136261;
@@ -39,14 +54,14 @@
     for (const s of samples) {
       if (!inDim(s)) continue;
       for (const p of s.players || []) {
-        if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !inDim(p)) continue;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !inDim(p) || !playerVisible(p)) continue;
         out.push({ x: p.x, z: p.z, y: p.y, id: p.id, name: p.name, kind: p.kind, dim: p.dim, ts: s.ts, live: false });
       }
     }
     if (Number(els.time.value) >= 100) {
-      for (const t of Object.values(data.tracks || {})) {
-        if (t.pos && Number.isFinite(t.pos.x) && inDim(t)) {
-          out.push({ x: t.pos.x, z: t.pos.z, y: t.pos.y, id: t.id, name: t.name, kind: t.kind, dim: t.dim, ts: t.ts, live: true });
+      for (const [id, t] of Object.entries(data.tracks || {})) {
+        if (t.pos && Number.isFinite(t.pos.x) && inDim(t) && playerVisible({ ...t, id })) {
+          out.push({ x: t.pos.x, z: t.pos.z, y: t.pos.y, id, name: t.name, kind: t.kind, dim: t.dim, ts: t.ts, live: true });
         }
       }
     }
@@ -133,9 +148,17 @@
     }
 
     // current positions
+    screenDots = [];
     for (const p of pts) {
       if (!p.live) continue;
       const x = X(p.x), y = Y(p.z);
+      screenDots.push({ x, y, p });
+      const focused = p.id === selectedId, hover = p.id === hoveredId;
+      if (focused || hover) {
+        ctx.strokeStyle = focused ? '#ffffff' : '#8fa3bb';
+        ctx.lineWidth = focused ? 2 : 1.2;
+        ctx.beginPath(); ctx.arc(x, y, focused ? 10 : 8, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.fillStyle = colorOf(p.id);
       ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#0b1016'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -151,24 +174,30 @@
 
   function renderLists(samples) {
     const byId = new Map();
-    for (const t of Object.values(data.tracks || {})) if (inDim(t)) byId.set(t.id, { ...t });
+    for (const [id, t] of Object.entries(data.tracks || {})) if (inDim(t) && playerVisible({ ...t, id })) byId.set(id, { ...t, id });
     for (const s of samples) for (const p of (s.players || [])) {
-      if (!byId.has(p.id) && inDim(p)) byId.set(p.id, p);
+      if (!byId.has(p.id) && inDim(p) && playerVisible(p)) byId.set(p.id, p);
     }
     els.count.textContent = `${byId.size}`;
     els.players.innerHTML = '';
     for (const p of byId.values()) {
-      const row = document.createElement('div'); row.className = 'row';
+      const row = document.createElement('div');
+      row.className = 'row clickable' + (p.id === selectedId ? ' selected' : '');
       row.innerHTML = `<span class="swatch" style="background:${colorOf(p.id)}"></span>` +
         `<span class="who">${escapeHtml(labelOf(p))} <span class="muted">${escapeHtml(shortId(p.id))}</span></span>` +
+        `<button class="mini" title="hide this player" data-hide="${escapeHtml(p.id)}">×</button>` +
         `<span class="num">${p.pos ? `${Math.round(p.pos.x)},${Math.round(p.pos.z)}` : '—'}</span>`;
+      row.addEventListener('click', () => {
+        selectedId = (selectedId === p.id) ? null : p.id;
+        queueDraw();
+      });
       els.players.appendChild(row);
     }
 
     // dwell: group history samples per player into 16-block cells
     const cells = new Map();
     for (const s of samples) for (const p of (s.players || [])) {
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !inDim(p)) continue;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !inDim(p) || !playerVisible(p)) continue;
       const key = `${p.id}|${Math.floor(p.x / 16)}|${Math.floor(p.z / 16)}`;
       const e = cells.get(key) || { id: p.id, name: p.name, x: Math.floor(p.x / 16) * 16, z: Math.floor(p.z / 16) * 16, n: 0, first: s.ts, last: s.ts };
       e.n++; e.last = s.ts; cells.set(key, e);
@@ -193,6 +222,43 @@
       els.homes.appendChild(row);
     }
     if (!els.homes.children.length) els.homes.innerHTML = '<div class="muted">No homes set.</div>';
+    renderSelected(samples);
+  }
+
+  function renderSelected(samples) {
+    if (!selectedId) {
+      els.selected.innerHTML = '<div class="muted">Click a dot or a player row to pin its details here.</div>';
+      return;
+    }
+    const p = byIdFor(selectedId);
+    const pts = samples.filter(s => (s.players || []).some(q => q.id === selectedId) && inDim(s));
+    const last = pts.length ? pts[pts.length - 1] : null;
+    const lp = last && (last.players || []).find(q => q.id === selectedId);
+    const name = p?.name || lp?.name || shortId(selectedId);
+    const pos = lp || p?.pos;
+    const cells = new Map();
+    for (const s of pts) {
+      const q = (s.players || []).find(z => z.id === selectedId);
+      if (!q || !Number.isFinite(q.x)) continue;
+      const key = `${Math.floor(q.x / 16)},${Math.floor(q.z / 16)}`;
+      cells.set(key, (cells.get(key) || 0) + 1);
+    }
+    const top = [...cells.entries()].sort((a, b) => b[1] - a[1])[0];
+    els.selected.innerHTML =
+      `<div class="sel-title"><span class="swatch" style="background:${colorOf(selectedId)}"></span>` +
+      `<strong>${escapeHtml(name)}</strong><button id="unpin" class="mini">×</button></div>` +
+      `<div class="sel-grid"><span>uuid</span><code>${escapeHtml(selectedId)}</code>` +
+      `<span>coords</span><code>${pos ? `${Math.round(pos.x)}, ${Math.round(pos.y ?? 0)}, ${Math.round(pos.z)}` : 'unknown'}</code>` +
+      `<span>dimension</span><code>${escapeHtml(lp?.dim || p?.dim || 'unknown')}</code>` +
+      `<span>last seen</span><code>${last ? escapeHtml(iso(last.ts)) : '—'}</code>` +
+      `<span>samples</span><code>${pts.length}</code>` +
+      `<span>favourite 16×16</span><code>${top ? `${top[0].replace(',', ',')} (${top[1]} hits)` : '—'}</code></div>` +
+      `<div class="sel-note">${p?.pos ? 'live waypoint' : 'historical only'}${excluded.has(selectedId) ? ' · hidden from map' : ''}</div>`;
+    document.getElementById('unpin')?.addEventListener('click', () => { selectedId = null; queueDraw(); });
+  }
+
+  function byIdFor(id) {
+    return (data.tracks || {})[id] || null;
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -213,6 +279,50 @@
       refresh();
     } catch (err) { els.meta.textContent = 'API error: ' + err.message; }
   }
+
+  function dotAt(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    const x = clientX - r.left, y = clientY - r.top;
+    let best = null, bestD = 12;
+    for (const d of screenDots) {
+      const dist = Math.hypot(d.x - x, d.y - y);
+      if (dist < bestD) { best = d; bestD = dist; }
+    }
+    return best;
+  }
+  canvas.addEventListener('pointermove', e => {
+    const hit = dotAt(e.clientX, e.clientY);
+    hoveredId = hit ? hit.p.id : null;
+    if (!hit) { els.tooltip.style.display = 'none'; return; }
+    const p = hit.p;
+    const name = p.name || shortId(p.id);
+    els.tooltip.innerHTML = `<strong>${escapeHtml(name)}</strong>` +
+      `<div>${Math.round(p.x)}, ${Math.round(p.y ?? 0)}, ${Math.round(p.z)}</div>` +
+      `<div class="muted">${escapeHtml(p.dim || 'unknown')} · ${escapeHtml(shortId(p.id))}</div>`;
+    els.tooltip.style.display = 'block';
+    els.tooltip.style.left = `${Math.min(e.clientX + 14, window.innerWidth - 200)}px`;
+    els.tooltip.style.top = `${Math.min(e.clientY + 14, window.innerHeight - 90)}px`;
+    canvas.style.cursor = 'pointer';
+    queueDraw();
+  });
+  canvas.addEventListener('pointerleave', () => {
+    hoveredId = null; els.tooltip.style.display = 'none'; canvas.style.cursor = ''; queueDraw();
+  });
+  canvas.addEventListener('click', e => {
+    const hit = dotAt(e.clientX, e.clientY);
+    selectedId = hit ? hit.p.id : null;
+    queueDraw();
+  });
+  els.players.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-hide]');
+    if (!btn) return;
+    e.stopPropagation();
+    const id = btn.dataset.hide;
+    if (excluded.has(id)) excluded.delete(id); else excluded.add(id);
+    persistHidden(); queueDraw();
+  });
+  els.search.addEventListener('input', queueDraw);
+  els.filterMode.addEventListener('change', queueDraw);
 
   els.dims.addEventListener('click', e => {
     const btn = e.target.closest('button[data-dim]'); if (!btn) return;

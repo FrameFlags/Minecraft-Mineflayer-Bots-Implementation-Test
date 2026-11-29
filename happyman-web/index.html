@@ -24,8 +24,16 @@
       <label class="toggle"><input type="checkbox" id="trails" checked> history dots</label>
       <label class="toggle"><input type="checkbox" id="names" checked> labels</label>
       <button id="fit" class="ghost">fit</button>
+      <div class="searchbar">
+        <input id="search" type="search" placeholder="filter by name or id…" autocomplete="off">
+        <select id="filterMode">
+          <option value="show">only matching</option>
+          <option value="hide">hide matching</option>
+        </select>
+      </div>
     </div>
     <div class="canvas-wrap"><canvas id="map"></canvas><div id="empty" class="empty">No recorded positions yet — happyman is still collecting.</div></div>
+    <div id="tooltip" class="tooltip"></div>
     <div class="timeline">
       <button id="play" class="ghost">pause</button>
       <input type="range" id="time" min="0" max="100" value="100">
@@ -33,6 +41,8 @@
     </div>
   </section>
   <aside class="panel">
+    <h2>Pinned player</h2>
+    <div id="selected" class="selected"><div class="muted">Click a dot or a player row to pin its details here.</div></div>
     <h2>Players <small id="playerCount"></small></h2>
     <div id="players" class="players"></div>
     <h2>Dwell — where they stayed longest</h2>
