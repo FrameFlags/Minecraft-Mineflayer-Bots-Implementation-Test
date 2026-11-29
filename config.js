@@ -50,8 +50,8 @@ module.exports = {
     // A verification kick ("We are analyzing your connection") means the
     // server wants a cooldown before we try again. Wait this long (plus jitter)
     // instead of the normal short rejoin, so repeated checks don't stack up.
-    verificationKickCooldownMs: 180000,
-    verificationKickJitterMs: 60000,
+    verificationKickCooldownMs: 5000,
+    verificationKickJitterMs: 5000,
     authDelayMs: 1200, // wait after spawn before /register or /login
     compassSettleMs: 1000, // wait after selecting the compass before right-click
     compassTimeoutMs: 10000, // give up if no compass appears in the hotbar
