@@ -4,3 +4,6 @@ accounts.json
 .env
 .opencode/
 .DS_Store
+
+# local test harness runtime files
+bus/local/
