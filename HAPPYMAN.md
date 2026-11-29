@@ -108,3 +108,16 @@ the bot to the lifesteal server (the command probe still sees `/rtp` as
 unknown in the lobby). Until that selection is reliable, happyman correctly
 refuses to record lobby coordinates. The picker hook is in `happyman.js`
 (`windowOpen` → slot 7) and can be driven manually by re-opening the compass.
+
+## Invisibility findings on fkas
+
+- Correct server selector: TNT in the "Select a Server" GUI. The workflow's
+  TNT loot selects it; `selectLifesteal()` also clicks slot 7 when a compass
+  is available, and `alreadyInLifesteal()` detects `/rtp help` success.
+- Invisibility effect id is **13** on protocol 775/26.1.x (not 14).
+- The shop's potion category (slot 29) exposes 28 entries over 2 pages whose
+  only data is a numeric `potionId` in the `potion_contents` component —
+  no readable effect names. `HAPPYMAN_INVIS_TRY_SLOTS=1` buys each potion,
+  drinks it and checks the live effect, but splash potions do not reliably
+  self-apply from `bot.activateItem()`, so the probe cannot finish unaided.
+- Set `HAPPYMAN_INVIS_SLOT=<n>` once the invisibility slot is known.
