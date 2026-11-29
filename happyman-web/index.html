@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Happyman — player map</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Happyman <span>player tracker</span></h1>
+  <div id="meta">connecting…</div>
+</header>
+<main>
+  <section class="panel">
+    <div class="toolbar">
+      <div class="tabs" id="dims">
+        <button data-dim="all" class="active">All</button>
+        <button data-dim="overworld">Overworld</button>
+        <button data-dim="nether">Nether</button>
+        <button data-dim="end">End</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="heat" checked> heatmap</label>
+      <label class="toggle"><input type="checkbox" id="trails" checked> history dots</label>
+      <label class="toggle"><input type="checkbox" id="names" checked> labels</label>
+      <button id="fit" class="ghost">fit</button>
+    </div>
+    <div class="canvas-wrap"><canvas id="map"></canvas><div id="empty" class="empty">No recorded positions yet — happyman is still collecting.</div></div>
+    <div class="timeline">
+      <button id="play" class="ghost">pause</button>
+      <input type="range" id="time" min="0" max="100" value="100">
+      <span id="timeLabel">latest</span>
+    </div>
+  </section>
+  <aside class="panel">
+    <h2>Players <small id="playerCount"></small></h2>
+    <div id="players" class="players"></div>
+    <h2>Dwell — where they stayed longest</h2>
+    <div id="dwell" class="dwell"></div>
+    <h2>Homes</h2>
+    <div id="homes" class="homes"></div>
+  </aside>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

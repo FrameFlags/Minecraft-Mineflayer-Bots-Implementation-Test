@@ -11,12 +11,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 process.env.MC_VERSION = process.env.MC_VERSION || '26.1.2';
-process.env.MC_HOST = process.env.MC_HOST || 'fkas.online';
-process.env.MC_PORT = process.env.MC_PORT || '25565';
 
 const config = require('./config');
 const workflow = require('./lib/workflow');
 const happyman = require('./lib/happyman');
+const invis = require('./lib/invis');
 const bus = require('./lib/bus');
 
 const username = process.argv[2] || (process.env.MC_BOTS || '').split(',')[0] || 'bubblez99';
@@ -28,7 +27,7 @@ const state = workflow.start({
   ...config.server,
   username,
   mode: 'happyman',
-  workflow: { ...config.workflow, autoAcceptRules: false },
+  workflow: { ...config.workflow, autoAcceptRules: true },
   accountsFile: config.accountsFile,
   registerPassword: config.registerPassword
 });
@@ -46,7 +45,8 @@ function writeState() {
       ts: Date.now(), phase: state.phase, connected: !!(state.bot && state.bot.entity),
       bot: state.bot?.username || username,
       position: state.bot?.entity?.position?.toString() || null,
-      happyman: h ? h.status() : null
+      happyman: h ? h.status() : null,
+      invis: invis.attached ? invis.attached.status() : null
     }, null, 2));
   } catch {}
 }
@@ -60,7 +60,8 @@ setInterval(() => {
   writeState();
   if (!attached && state.workflowDone && state.bot) {
     attached = true;
-    happyman.attach(state.bot, { owner: process.env.PAY_TO || 'Aoosh1' });
+      happyman.attach(state.bot, { owner: process.env.PAY_TO || 'Aoosh1' });
+      invis.attach(state.bot, { log: (...a) => console.log('[invis]', ...a) });
     console.log('[happyman] attached after workflow completion');
   }
   try {
@@ -72,6 +73,7 @@ setInterval(() => {
     if (!happyman.attached) return;
     if (text === 'cycle') happyman.attached.runCycle().catch(err => console.log('[happyman] cycle error', err.message));
     else if (text === 'save') happyman.attached.save();
+    else if (text === 'invis') invis.attached?.ensure().catch(err => console.log('[invis] error', err.message));
     else if (text.startsWith('goto ')) {
       try {
         const pathfinder = require('mineflayer-pathfinder');
@@ -91,6 +93,7 @@ const { staggeredQuit } = require('./lib/quit');
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     try { happyman.attached?.stop(); } catch {}
+    try { invis.attached?.stop(); } catch {}
     staggeredQuit(state.bot, console.log);
   });
 }

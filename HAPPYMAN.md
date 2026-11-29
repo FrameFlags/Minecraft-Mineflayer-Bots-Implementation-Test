@@ -52,3 +52,38 @@ Commands (written to `bus/happyman-local/cmd.json`):
 - `scripts/happyman-verify.js` confirms an independent observer client sees
   the test bot at `-165,105,-409`, but cannot complete the per-dimension
   comparison because `/rtp` does not exist and proximity cannot be forced.
+
+## Always-invisible mode
+
+`lib/invis.js` runs every 10s from `happyman.js`:
+
+1. Reads the active invisibility effect from `bot.entity.effects[14]`
+   (mineflayer's effect format).
+2. If missing or about to expire, drinks an invisibility potion already in
+   the inventory.
+3. If none is held, opens the shop, finds the potion category and the item
+   whose name/NBT/lore says "invisibility", buys one, then drinks it.
+
+Shop slots are discovered dynamically; `HAPPYMAN_INVIS_CATEGORY` and
+`HAPPYMAN_INVIS_SLOT` can override the discovery. Status and failures appear
+in `bus/happyman-local/state.json` under `invis`. Force a check with the
+`invis` command. On servers without a `/shop` command, it logs
+"shop did not open" and retries — it cannot manufacture a potion there.
+
+## Local map site
+
+```bash
+node happyman-map.js 3001     # http://127.0.0.1:3001/
+```
+
+`happyman.js` appends one sample every 15s to `bus/happyman-history.json`
+(position per tracked player). The site reads that plus `bus/happyman.json`
+and renders:
+
+- current positions as labelled, colour-coded dots (colour = stable hash of
+  the player's UUID)
+- historical positions as small dots, with a heatmap of occupied cells
+- dimension filters (all / overworld / nether / end)
+- a timeline slider and play/pause for scrubbing recorded history
+- a "dwell" panel ranking where each player spent the most samples/time
+- mouse-wheel zoom and drag-to-pan
